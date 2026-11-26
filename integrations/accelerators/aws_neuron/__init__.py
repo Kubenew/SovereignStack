@@ -16,6 +16,7 @@ from .provenance import (
 )
 from .hardware import NeuronHardwareDetector
 from .router import NeuronModelRouter, RouteDecision
+from .oasa_adapter import NeuronAdapter
 
 __all__ = [
     "NeuronBackend",
@@ -30,5 +31,6 @@ __all__ = [
     "NeuronHardwareDetector",
     "NeuronModelRouter",
     "RouteDecision",
+    "NeuronAdapter",
     "compute_object_digest",
 ]

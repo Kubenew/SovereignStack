@@ -88,6 +88,14 @@ class CoreEngine:
             "infrastructure.vm.restart",
             "infrastructure.vm.status",
             "infrastructure.vm.provision",
+            "accelerator.neuron.infer",
+            "accelerator.neuron.trace",
+            "accelerator.neuron.load",
+            "accelerator.neuron.health",
+            "accelerator.neuron.route",
+            "accelerator.slurm.submit_job",
+            "accelerator.slurm.cancel_job",
+            "accelerator.slurm.query_job",
         ]:
             is_denied = True
             denial_reason = f"Policy violation: capability '{capability_id}' not granted"

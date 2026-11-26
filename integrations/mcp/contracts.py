@@ -9,7 +9,7 @@ import logging
 import os
 import time
 import uuid
-from typing import Any, Dict, List, Optional, Protocol, Tuple
+from typing import Any, Dict, List, Optional, Protocol
 
 logger = logging.getLogger(__name__)
 
@@ -243,6 +243,7 @@ class CoreEngineOASAAdapter:
         if core_engine is None:
             from conformance.core_engine import CoreEngine
             from integrations.morpheus.adapter.morpheus_adapter import MorpheusAdapter
+            from integrations.accelerators.aws_neuron.oasa_adapter import NeuronAdapter
 
             self.engine = CoreEngine()
 
@@ -260,6 +261,8 @@ class CoreEngineOASAAdapter:
                 morpheus = MorpheusAdapter(execution_mode="fixture")
 
             self.engine.register_adapter(morpheus.SCHEME, morpheus)
+            neuron_adapter = NeuronAdapter(execution_mode="fixture" if mode not in ("production", "live") else "live")
+            self.engine.register_adapter(neuron_adapter.SCHEME, neuron_adapter)
         else:
             self.engine = core_engine
 

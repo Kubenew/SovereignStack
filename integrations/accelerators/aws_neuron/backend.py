@@ -18,6 +18,7 @@ from .provenance import (
     compute_object_digest,
 )
 from .hardware import NeuronHardwareDetector
+from .router import NeuronModelRouter, RouteDecision
 
 
 class NeuronUnavailable(RuntimeError):
@@ -112,6 +113,7 @@ class NeuronBackend:
         hardware_detector: Optional[NeuronHardwareDetector] = None,
         policy_adapter: Optional[NeuronPolicyAdapter] = None,
         provenance_recorder: Optional[NeuronProvenanceRecorder] = None,
+        model_router: Optional[NeuronModelRouter] = None,
     ):
         self.config = config or NeuronConfig()
         self.torch = torch_module
@@ -121,6 +123,7 @@ class NeuronBackend:
         self.policy_adapter = policy_adapter or NeuronPolicyAdapter()
         self.provenance_recorder = provenance_recorder or NeuronProvenanceRecorder()
         self.verification_adapter = NeuronVerificationAdapter()
+        self.model_router = model_router or NeuronModelRouter()
 
     def _torch_opt(self) -> Optional[Any]:
         if self.torch is not None:

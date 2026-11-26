@@ -62,7 +62,7 @@ jobs:
           pip install --upgrade pip
           pip install pytest pytest-asyncio mcp cryptography
       - name: Run MCP security tests
-        run: pytest tests/mcp/test_governed_execution.py tests/mcp/test_evidence_verification.py tests/mcp/test_security_isolation.py -v
+        run: pytest tests/mcp/test_governed_execution.py tests/mcp/test_evidence_verification.py tests/mcp/test_security_isolation.py tests/mcp/test_neuron_mcp_e2e.py -v
 
   # ── AWS Neuron Accelerator Unit Tests: MUST PASS ──
   neuron-unit:

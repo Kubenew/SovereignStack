@@ -28,10 +28,13 @@ The roadmap focuses on executable milestones and reference implementations, demo
 
 | Status | Feature | Description |
 |---|---|---|
-| 🚧 | OASA Core Contract | 5 API verbs (`/discover`, `/authorize`, `/execute`, `/record`, `/verify`), vendor-neutral `target://scheme` dispatch |
-| 📅 | Minimal Core Engine | Server-side atomic single-use tokens, canonical JSON signing, configured cryptographic keys |
-| 📅 | Normative Conformance | 16 essential tests (anti-theater denial, verifiable evidence golden path, atomic consumption, tampering detection, provider evidence) |
-| 📅 | Morpheus Reference Adapter | First reference execution adapter (`target://morpheus`) with native provider action ID binding |
+| ✅ | OASA Core Contract | 5 API verbs (`/discover`, `/authorize`, `/execute`, `/record`, `/verify`), vendor-neutral `target://scheme` dispatch |
+| ✅ | Minimal Core Engine | Server-side atomic single-use tokens, canonical JSON signing, Ed25519 cryptographic keys |
+| ✅ | Normative Conformance | 36 essential tests (anti-theater denial, verifiable evidence, atomic consumption, tampering detection, principal isolation, security) |
+| ✅ | Morpheus Reference Adapter | Reference execution adapter (`target://morpheus`) with native provider action ID binding |
+| ✅ | MCP Gateway | FastMCP server (8 tools, 3 resources, 2 prompts), GovernedMCPClient with token-before-dispatch enforcement |
+| ✅ | AWS Neuron Accelerator | Native/XLA/Legacy detection, governed load/trace/infer, Ed25519 provenance chains, OASA L3 evidence |
+| ✅ | Neuron–MCP E2E Integration | End-to-end: Neuron inference as governed MCP tool with full provenance chain |
 | 📅 | Flagship Demo | 3-minute end-to-end scenario: Deny Prod → Allow Staging → Morpheus Exec → Independent Verifier PASS |
 
 ### v0.7.0 — HPE Morpheus Integration

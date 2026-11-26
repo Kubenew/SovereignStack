@@ -43,6 +43,8 @@ This is the public registry of OASA-compatible, verified, and certified implemen
 
 4. **Receive your badge** and be listed in the official OASA registry.
 
+> For commercial **OASA-Certified Provider** trust-root key signing and annual licensing terms, see [CERTIFICATION.md](CERTIFICATION.md).
+
 ---
 
 ## License
