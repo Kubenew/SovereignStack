@@ -339,3 +339,138 @@ def test_neuron_model_router():
     dec_large = router.route_workload("Llama-3.1-70B", precision="bfloat16", hardware_info=limited_hw)
     assert dec_large.allowed is False
     assert "Insufficient device memory" in dec_large.reason
+
+
+# ============================================================================
+# HARDENING & CRYPTOGRAPHIC CONFORMANCE TESTS
+# ============================================================================
+
+def test_policy_enforcement_mandatory_by_default():
+    """Policy enforcement cannot be silently disabled without explicit bypass flag."""
+    # Attempting to run with enforce_policy=False without explicit bypass raises NeuronUnavailable
+    b_insecure = NeuronBackend(
+        NeuronConfig(mode="native", enforce_policy=False, bypass_governance_insecure=False),
+        FakeTorch,
+        lambda n: object(),
+    )
+
+    class Model:
+        def to(self, d): return self
+
+    with pytest.raises(NeuronUnavailable, match="OASA policy enforcement is mandatory"):
+        b_insecure.load_model(Model())
+
+    # With explicit bypass, allowed for local dev
+    b_bypass = NeuronBackend(
+        NeuronConfig(mode="native", enforce_policy=False, bypass_governance_insecure=True),
+        FakeTorch,
+        lambda n: object(),
+    )
+    loaded = b_bypass.load_model(Model())
+    assert loaded is not None
+
+
+def test_provenance_cryptographic_ed25519_signatures():
+    """Every event in the provenance chain contains a valid Ed25519 signature."""
+    prov = NeuronProvenanceRecorder()
+    b = NeuronBackend(
+        NeuronConfig(mode="native", record_provenance=True),
+        FakeTorch,
+        lambda n: object(),
+        provenance_recorder=prov,
+    )
+
+    class Model:
+        def to(self, d): return self
+        def __call__(self, x): return "out"
+
+    m = b.load_model(Model())
+    b.infer(m, "x")
+
+    assert len(prov.chain) == 2
+    for event in prov.chain:
+        assert "signature" in event
+        assert "signer_public_key" in event
+        assert len(event["signature"]) == 128  # 64-byte Ed25519 hex
+        assert len(event["signer_public_key"]) == 64  # 32-byte Ed25519 public key hex
+
+    assert prov.verify_chain_integrity() is True
+
+    # Tampering with signature fails verification
+    prov.chain[0]["signature"] = "0" * 128
+    assert prov.verify_chain_integrity() is False
+
+
+def test_evidence_verification_checks_real_signatures_and_fails_closed():
+    """Independent evidence verification checks actual signatures and denies unauthorized packages."""
+    prov = NeuronProvenanceRecorder()
+    b = NeuronBackend(
+        NeuronConfig(mode="native", record_provenance=True),
+        FakeTorch,
+        lambda n: object(),
+        provenance_recorder=prov,
+    )
+
+    class Model:
+        def to(self, d): return self
+        def __call__(self, x): return "out"
+
+    m = b.load_model(Model())
+    b.infer(m, "test")
+
+    # 1. Genuine evidence verifies PASS
+    good_ev = b.generate_evidence()
+    assert good_ev["evidence"]["signature"] == "valid"
+    assert good_ev["conformance"]["accelerator-neuron-0.1"] == "PASS"
+
+    # 2. Corrupting signature causes verification to report invalid & FAIL
+    prov.chain[-1]["signature"] = "bad" + prov.chain[-1]["signature"][3:]
+    bad_ev = b.generate_evidence()
+    assert bad_ev["evidence"]["signature"] == "invalid"
+    assert bad_ev["conformance"]["accelerator-neuron-0.1"] == "FAIL"
+
+    # 3. Generating evidence with explicit denial fails closed
+    denied_ev = b.generate_evidence(authorization_decision={"decision": "deny", "reason": "Restricted"})
+    assert denied_ev["evidence"]["policy"] == "non_compliant"
+    assert denied_ev["conformance"]["accelerator-neuron-0.1"] == "FAIL"
+
+
+def test_reproducible_model_digest_no_memory_address_leak():
+    """Model hashing produces stable digests without process-specific id(obj) leaks."""
+    class DummyWeightModel:
+        def __init__(self, val):
+            self.weight_val = val
+
+    m1 = DummyWeightModel("weights_abc")
+    m2 = DummyWeightModel("weights_abc")
+
+    # In memory, m1 and m2 have different id() addresses
+    assert id(m1) != id(m2)
+
+    # But their computed digests must be strictly identical (reproducible)
+    d1 = compute_object_digest(m1)
+    d2 = compute_object_digest(m2)
+    assert d1 == d2
+    assert not d1.startswith("DummyWeightModel:")
+
+
+def test_health_integrates_hardware_detector():
+    """Health output is enriched with topology and SKU telemetry from NeuronHardwareDetector."""
+    mock_neuron_ls_json = """[
+        {"neuron_device_id": 0, "neuron_core_count": 2, "memory_size": 34359738368, "pci_bdf": "0000:00:1f.0"}
+    ]"""
+
+    detector = NeuronHardwareDetector(command_runner=lambda cmd, **kw: SimpleNamespace(returncode=0, stdout=mock_neuron_ls_json))
+    b = NeuronBackend(
+        NeuronConfig(mode="native"),
+        FakeTorch,
+        lambda n: object() if n == "torch_neuronx" else None,
+        hardware_detector=detector,
+    )
+
+    h = b.health()
+    assert h["available"] is True
+    assert h["device_count"] == 1
+    assert h["total_cores"] == 2
+    assert h["total_memory_gb"] == 32.0
+    assert h["discovery_method"] == "neuron-ls"

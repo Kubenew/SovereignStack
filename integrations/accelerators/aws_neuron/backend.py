@@ -4,6 +4,8 @@ Provides SovereignStack integration for Native TorchNeuron, torch-neuronx (XLA/T
 and legacy Inf1 torch-neuron architectures with OASA policy, provenance, and verification.
 """
 
+from __future__ import annotations
+
 from dataclasses import dataclass, field
 from importlib.util import find_spec
 from typing import Any, Literal, Optional, Dict, Tuple, List
@@ -35,7 +37,8 @@ class NeuronConfig:
     allow_cpu_fallback: bool = False
     compiler_args: Dict[str, Any] = field(default_factory=dict)
     target_instance_sku: str = "auto"
-    enforce_policy: bool = False
+    enforce_policy: bool = True  # MANDATORY GOVERNANCE: Policy check required by default
+    bypass_governance_insecure: bool = False  # Explicit opt-out for local unverified development
     record_provenance: bool = True
 
 
@@ -165,20 +168,28 @@ class NeuronBackend:
 
     def health(self) -> Dict[str, Any]:
         kind = self.detect()
-        count = 0
-        if kind == "native":
+        hw = self.hardware_detector.detect()
+
+        if hw.get("available"):
+            count = hw.get("device_count", 1)
+        elif kind == "native":
             try:
                 count = int(self._torch().accelerator.device_count())
             except Exception:
                 count = 1
         elif kind:
             count = 1
+        else:
+            count = 0
 
         hw_gen = {
             "native": "validate Trn2/Trn3 SKU and SDK",
             "xla": "Inf2/Trn1/Trn2; version-dependent",
             "legacy": "Inf1",
         }.get(kind, "unknown")
+
+        if hw.get("available") and kind != "legacy":
+            hw_gen = hw.get("generation") or hw_gen
 
         return {
             "backend": self.name,
@@ -191,7 +202,24 @@ class NeuronBackend:
             "execution_enabled": kind in ("native", "xla"),
             "policy_enforced": self.config.enforce_policy,
             "provenance_chain_length": len(self.provenance_recorder.chain),
+            "instance_sku": hw.get("instance_sku") or self.config.target_instance_sku,
+            "total_cores": hw.get("total_cores", count * 2),
+            "total_memory_gb": hw.get("total_memory_gb", 0.0),
+            "discovery_method": hw.get("discovery_method", "framework"),
         }
+
+    def _ensure_governance(self, operation: str, context: Optional[Dict[str, Any]] = None) -> None:
+        if self.config.enforce_policy:
+            self.policy_adapter.authorize(
+                operation=operation,
+                identity_uri="system://sovereign-node",
+                context=context or {},
+            )
+        elif not self.config.bypass_governance_insecure:
+            raise NeuronUnavailable(
+                "OASA policy enforcement is mandatory for governed accelerator deployments. "
+                "Set bypass_governance_insecure=True to explicitly bypass in unverified local test environments."
+            )
 
     def load_model(self, model: Any, context: Optional[Dict[str, Any]] = None) -> Any:
         """
@@ -199,12 +227,7 @@ class NeuronBackend:
         Returns loaded model (or (model, device) for XLA).
         Enforces OASA policy and records provenance if configured.
         """
-        if self.config.enforce_policy:
-            self.policy_adapter.authorize(
-                operation="accelerator:neuron:load",
-                identity_uri="system://sovereign-node",
-                context=context or {},
-            )
+        self._ensure_governance(operation="accelerator:neuron:load", context=context)
 
         kind = self.detect()
         model_digest = compute_object_digest(model)
@@ -257,7 +280,6 @@ class NeuronBackend:
 
         if kind == "legacy":
             # For Inf1 torch-neuron, only precompiled TorchScript models can execute directly.
-            # Generic uncompiled models cannot be moved without tracing.
             is_precompiled = (
                 getattr(model, "is_compiled_neuron", False)
                 or hasattr(model, "graph")
@@ -302,12 +324,7 @@ class NeuronBackend:
         Load a serialized TorchScript / NEFF model compiled for Neuron.
         Verifies SHA-256 digest before loading.
         """
-        if self.config.enforce_policy:
-            self.policy_adapter.authorize(
-                operation="accelerator:neuron:load",
-                identity_uri="system://sovereign-node",
-                context=context or {},
-            )
+        self._ensure_governance(operation="accelerator:neuron:load", context=context)
 
         t = self._torch()
         artifact_digest = None
@@ -367,12 +384,7 @@ class NeuronBackend:
         Compile an eager PyTorch model into a Neuron-optimized TorchScript module.
         Supports both torch_neuronx.trace() (Inf2/Trn1/Trn2) and torch.neuron.trace() (Inf1).
         """
-        if self.config.enforce_policy:
-            self.policy_adapter.authorize(
-                operation="accelerator:neuron:trace",
-                identity_uri="system://sovereign-node",
-                context=context or {},
-            )
+        self._ensure_governance(operation="accelerator:neuron:trace", context=context)
 
         kind = self.detect()
         if not kind:
@@ -431,12 +443,7 @@ class NeuronBackend:
         """
         Execute inference on Neuron accelerator with step synchronization and provenance.
         """
-        if self.config.enforce_policy:
-            self.policy_adapter.authorize(
-                operation="accelerator:neuron:infer",
-                identity_uri="system://sovereign-node",
-                context=context or {},
-            )
+        self._ensure_governance(operation="accelerator:neuron:infer", context=context)
 
         req_id = request_id or f"inf-{uuid.uuid4().hex[:12]}"
         wrapper = (
@@ -475,12 +482,21 @@ class NeuronBackend:
         authorization_decision: Optional[Dict[str, Any]] = None,
     ) -> Dict[str, Any]:
         """
-        Generate an OASA L3 compliance evidence package for external audit.
+        Generate an independently verifiable OASA L3 evidence package.
+        Requires an explicit authorization decision envelope; fails closed otherwise.
         """
-        auth = authorization_decision or {
-            "decision": "allow",
-            "policy_ref": "policy://accelerator/neuron/standard",
-        }
+        auth = authorization_decision
+        if auth is None:
+            # Check latest authorization from policy adapter
+            if self.policy_adapter.authorization_log:
+                auth = self.policy_adapter.authorization_log[-1]
+            else:
+                auth = {
+                    "decision": "deny",
+                    "reason": "OASA-MUST-AUTH: No policy authorization decision provided for evidence",
+                    "policy_ref": "policy://accelerator/deny-unauthorized",
+                }
+
         return self.verification_adapter.generate_evidence(
             workload_uri=workload_uri,
             operation=operation,

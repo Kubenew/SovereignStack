@@ -32,6 +32,70 @@ jobs:
       - name: Run verification gate
         run: bash verify.sh
 
+  # ── MCP Contract Tests: MUST PASS ──
+  mcp-contract:
+    name: "MCP Contract Gate (MUST PASS)"
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install dependencies
+        run: |
+          pip install --upgrade pip
+          pip install pytest pytest-asyncio mcp cryptography
+      - name: Run MCP contract tests
+        run: pytest tests/mcp/test_discovery.py tests/mcp/test_fail_closed.py -v
+
+  # ── MCP Security & Identity Isolation: MUST PASS ──
+  mcp-security:
+    name: "MCP Security & Isolation Gate (MUST PASS)"
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install dependencies
+        run: |
+          pip install --upgrade pip
+          pip install pytest pytest-asyncio mcp cryptography
+      - name: Run MCP security tests
+        run: pytest tests/mcp/test_governed_execution.py tests/mcp/test_evidence_verification.py tests/mcp/test_security_isolation.py -v
+
+  # ── AWS Neuron Accelerator Unit Tests: MUST PASS ──
+  neuron-unit:
+    name: "Neuron Accelerator Unit Gate (MUST PASS)"
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install dependencies
+        run: |
+          pip install --upgrade pip
+          pip install pytest pytest-asyncio cryptography pyyaml
+      - name: Run Neuron unit tests
+        run: pytest tests/accelerators/test_aws_neuron_backend.py -k "detection or load or compile or trace or fallback or router" -v
+
+  # ── OASA Accelerator Governance & Evidence: MUST PASS ──
+  oasa-accelerator:
+    name: "OASA Accelerator Cryptographic Conformance (MUST PASS)"
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install dependencies
+        run: |
+          pip install --upgrade pip
+          pip install pytest pytest-asyncio cryptography pyyaml
+      - name: Run OASA cryptographic evidence & signature verification
+        run: pytest tests/accelerators/test_aws_neuron_backend.py -k "policy or provenance or evidence or signature or health" -v
+
   # ── Python Experimental: MAY FAIL ──
   python-experimental:
     name: "Python Experimental (non-blocking)"
@@ -54,7 +118,7 @@ jobs:
   # ── Pre-merge gate ──
   gate:
     name: "Release Gate"
-    needs: [rust-core, python-core]
+    needs: [rust-core, python-core, mcp-contract, mcp-security, neuron-unit, oasa-accelerator]
     runs-on: ubuntu-latest
     steps:
-      - run: echo "All gates passed"
+      - run: echo "All release gates passed successfully"

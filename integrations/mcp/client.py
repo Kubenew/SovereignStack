@@ -18,7 +18,7 @@ class GovernedMCPClient:
     Governed MCP Client proxy.
     Wraps tool invocations to third-party MCP servers with SovereignStack OASA Governance:
     1. Pre-action Policy Gate: Checks authorization before allowing the tool to execute.
-    2. Anti-Theater Enforcement: Denied tools are never called.
+    2. Anti-Theater Enforcement: Denied tools are never called. Token is consumed BEFORE dispatch.
     3. Provenance & Cryptographic Binding: Successful executions produce verified Action Envelopes.
     4. Kill-Switch Compliance: Enforces immediate revocation if emergency stop is triggered.
     """
@@ -32,7 +32,7 @@ class GovernedMCPClient:
         self.oasa = oasa_service or UnconfiguredOASAService()
         self.principal = principal
         self.target_uri_prefix = target_uri_prefix.rstrip("/")
-        self._registered_tools: Dict[str, Callable[..., Any]] = {}
+        self._registered_tools: Dict[str, Dict[str, Any]] = {}
         self.call_count: Dict[str, int] = {}
         self.kill_switch_active = False
 
@@ -71,6 +71,11 @@ class GovernedMCPClient:
     ) -> Dict[str, Any]:
         """
         Execute an MCP tool under strict OASA governance.
+        Order of operations:
+        1. Pre-action authorization check.
+        2. Atomic single-use token consumption (MUST SUCCEED BEFORE HANDLER DISPATCH).
+        3. Third-party tool execution.
+        4. Provenance and Action Envelope recording.
         """
         args = arguments or {}
 
@@ -115,7 +120,31 @@ class GovernedMCPClient:
                 "tool_calls_made": 0,
             }
 
-        # 2. EXECUTE THROUGH GOVERNED RUNTIME
+        action_id = auth_result.get("action_id", "")
+        token_id = auth_result.get("token_id", "")
+
+        # 2. CONSUME AUTHORIZATION TOKEN AND ENTER GOVERNED EXECUTION BOUNDARY
+        # CRITICAL ANTI-THEATER FIX: The provider handler MUST NOT be called
+        # before the single-use token is successfully consumed by the governance engine!
+        permit = self.oasa.begin_execution(
+            principal=self.principal,
+            action_id=action_id,
+            token_id=token_id,
+            target_uri=target_uri,
+            payload=args,
+        )
+
+        if not permit.get("allowed"):
+            # ANTI-THEATER GUARANTEE: Token invalid, expired, or replayed - HALT BEFORE DISPATCH
+            return {
+                "status": "DENIED",
+                "decision": "DENY",
+                "action_id": action_id,
+                "reason": permit.get("error", "Execution permit denied or token already consumed"),
+                "tool_calls_made": 0,
+            }
+
+        # 3. EXECUTE THIRD-PARTY TOOL (ONLY REACHED AFTER TOKEN CONSUMPTION)
         handler = tool_meta["handler"]
         try:
             self.call_count[tool_name] += 1
@@ -125,15 +154,11 @@ class GovernedMCPClient:
             result = {"error": str(e)}
             execution_status = "FAIL"
 
-        # 3. RECORD PROVENANCE & COMPLETE ENVELOPE
-        action_id = auth_result.get("action_id", "")
-        token_id = auth_result.get("token_id", "")
-        exec_record = self.oasa.execute_action(
-            principal=self.principal,
-            action_id=action_id,
-            token_id=token_id,
-            target_uri=target_uri,
-            payload=args,
+        # 4. RECORD PROVENANCE & COMPLETE ENVELOPE
+        exec_record = self.oasa.complete_execution(
+            permit=permit,
+            result=result,
+            execution_status=execution_status,
         )
 
         return {

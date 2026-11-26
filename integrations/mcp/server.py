@@ -6,6 +6,7 @@ to AI clients (Claude, GPT, Astra, Grok, Qwen, local LLMs) via MCP.
 
 from __future__ import annotations
 
+import contextvars
 import json
 import os
 from typing import Any, Dict, List, Optional
@@ -28,8 +29,10 @@ if _backend_env in ("core", "production", "live"):
 else:
     _oasa_service: OASAService = UnconfiguredOASAService()
 
-# Current principal override (for testing or authenticated session context)
-_current_principal: Optional[str] = None
+# Request/Session-scoped principal context variable (eliminates cross-session leakage)
+_principal_context: contextvars.ContextVar[Optional[str]] = contextvars.ContextVar(
+    "mcp_current_principal", default=None
+)
 
 
 def set_oasa_service(service: OASAService) -> None:
@@ -45,8 +48,7 @@ def get_oasa_service() -> OASAService:
 
 def set_current_principal(principal: Optional[str]) -> None:
     """Explicitly set authenticated principal for session or testing."""
-    global _current_principal
-    _current_principal = principal
+    _principal_context.set(principal)
 
 
 def resolve_principal() -> str:
@@ -55,9 +57,9 @@ def resolve_principal() -> str:
     Never accepts an untrusted model-supplied principal as proof of identity.
     Fails closed if authentication is not configured.
     """
-    global _current_principal
-    if _current_principal:
-        return _current_principal
+    p = _principal_context.get()
+    if p:
+        return p
 
     env_principal = os.getenv("OASA_PRINCIPAL")
     if env_principal:
@@ -132,6 +134,7 @@ def execute_action(
 def get_action(action_id: str) -> Dict[str, Any]:
     """
     [RECORD] Retrieve the cryptographic Action Envelope for an action by action_id.
+    Enforces principal ownership verification.
     """
     principal = resolve_principal()
     action = _oasa_service.get_action(principal=principal, action_id=action_id)
@@ -144,6 +147,7 @@ def get_action(action_id: str) -> Dict[str, Any]:
 def get_provenance(action_id: str) -> Dict[str, Any]:
     """
     [RECORD] Retrieve the immutable execution provenance and audit record for an action.
+    Enforces principal ownership verification.
     """
     principal = resolve_principal()
     prov = _oasa_service.get_provenance(principal=principal, action_id=action_id)
@@ -182,6 +186,48 @@ def request_human_approval(
         principal=principal,
         action_id=action_id,
         justification=justification,
+    )
+
+
+# ---------------------------------------------------------------------------
+# Aliases with oasa_ prefix for full prompt compatibility
+# ---------------------------------------------------------------------------
+
+@mcp.tool(name="oasa_discover")
+def oasa_discover(target_uri: str = "morpheus://vm/*") -> Dict[str, Any]:
+    """Alias for discover tool."""
+    return discover(target_uri=target_uri)
+
+
+@mcp.tool(name="oasa_evaluate_action")
+def oasa_evaluate_action(
+    capability_id: str,
+    target_uri: str,
+    parameters: Optional[Dict[str, Any]] = None,
+    delegation: Optional[List[Dict[str, Any]]] = None,
+) -> Dict[str, Any]:
+    """Alias for evaluate_action tool."""
+    return evaluate_action(
+        capability_id=capability_id,
+        target_uri=target_uri,
+        parameters=parameters,
+        delegation=delegation,
+    )
+
+
+@mcp.tool(name="oasa_execute_action")
+def oasa_execute_action(
+    action_id: str,
+    token_id: str,
+    target_uri: str,
+    payload: Optional[Dict[str, Any]] = None,
+) -> Dict[str, Any]:
+    """Alias for execute_action tool."""
+    return execute_action(
+        action_id=action_id,
+        token_id=token_id,
+        target_uri=target_uri,
+        payload=payload,
     )
 
 
@@ -237,9 +283,9 @@ def governed_deployment_review(service_name: str, environment: str) -> str:
         f"You are the SovereignStack Governance Reviewer evaluating an autonomous action for '{service_name}' "
         f"in environment '{environment}'.\n\n"
         "Please follow the OASA Golden Path:\n"
-        "1. Check available capabilities using `oasa.discover`.\n"
-        "2. Evaluate safety policy using `oasa.evaluate_action`.\n"
-        "3. If allowed, execute only with the issued single-use token.\n"
+        "1. Check available capabilities using `discover` (or `oasa_discover`).\n"
+        "2. Evaluate safety policy using `evaluate_action` (or `oasa_evaluate_action`).\n"
+        "3. If allowed, execute only with the issued single-use token via `execute_action`.\n"
         "4. If denied or hazardous, report the policy violation and do NOT attempt provider execution.\n"
     )
 
@@ -249,8 +295,8 @@ def security_audit_review(action_id: str) -> str:
     """Prompt template for auditing the cryptographic evidence of an executed action."""
     return (
         f"Audit cryptographic provenance for action ID '{action_id}'.\n\n"
-        "1. Retrieve the Action Envelope using `oasa.get_action`.\n"
-        "2. Verify the Ed25519 signature and deterministic-json-v1 hashes with `oasa.verify_evidence`.\n"
+        "1. Retrieve the Action Envelope using `get_action`.\n"
+        "2. Verify the Ed25519 signature and deterministic-json-v1 hashes with `verify_evidence`.\n"
         "3. Confirm provider action binding and check for any tampering.\n"
     )
 
