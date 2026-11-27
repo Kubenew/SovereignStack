@@ -1,0 +1,59 @@
+# OASA Trust Registry — Verified Neoclouds & Sovereign AI Providers
+# Schema Version: 2026.1
+# Verification CLI: python tools/oasa_conformance.py --verify-provider <provider_id>
+
+registry_metadata:
+  version: "2026.1"
+  trust_root_did: "did:web:sovereignstack.org:root"
+  public_key_algorithm: "Ed25519"
+  last_updated: "2026-11-27T00:00:00Z"
+
+providers:
+  - provider_id: "sovereignstack-reference-node"
+    name: "SovereignStack Reference Node"
+    organization: "OASA Foundation / Kubenew"
+    jurisdiction: "EU"
+    status: "OASA-CONFORMANT" # Options: OASA-CONFORMANT (Self-Tested) | OASA-CERTIFIED (Audited & Signed)
+    certification_level: "L1"
+    profiles_passed:
+      - profile: "core-0.1"
+        conformance_score: "16/16"
+        harness_version: "v0.6.0"
+    supported_adapters:
+      - "target://morpheus"
+      - "target://k8s"
+      - "target://harness"
+    hardware_attestation:
+      tpm_2_0: false
+      confidential_computing: ["simulated-ci"]
+    attestation:
+      issued_at: "2026-11-27"
+      expires_at: "2027-11-27"
+      evidence_digest_sha256: "pending-ci-release-hash"
+      registry_signature: "unsigned-reference-implementation"
+
+  # Template for Neocloud Design Partners (Uncomment & sign upon pilot completion)
+  # - provider_id: "eu-neocloud-partner-01"
+  #   name: "Example Sovereign GPU Cloud"
+  #   organization: "Example Cloud s.r.o."
+  #   jurisdiction: "CZ / EU"
+  #   status: "OASA-CERTIFIED"
+  #   certification_level: "L3"
+  #   profiles_passed:
+  #     - profile: "core-0.1"
+  #       conformance_score: "16/16"
+  #       harness_version: "v0.6.0"
+  #     - profile: "inference-0.1"
+  #       conformance_score: "PASS"
+  #       harness_version: "v0.6.0"
+  #   supported_adapters:
+  #     - "target://k8s"
+  #     - "target://slurm"
+  #   hardware_attestation:
+  #     tpm_2_0: true
+  #     confidential_computing: ["NVIDIA-H100-TEE", "AMD-SEV-SNP"]
+  #   attestation:
+  #     issued_at: "2026-12-15"
+  #     expires_at: "2027-12-15"
+  #     evidence_digest_sha256: "<sha256-of-conformance-bundle>"
+  #     registry_signature: "<ed25519-signature-by-oasa-root>"
