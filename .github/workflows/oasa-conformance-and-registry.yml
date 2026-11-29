@@ -1,0 +1,98 @@
+name: OASA Conformance & Trust Registry CI
+
+on:
+  push:
+    branches: [ main ]
+  pull_request:
+    branches: [ main ]
+    paths:
+      - 'registry/**'
+      - 'tools/**'
+      - 'profiles/**'
+      - 'integrations/**'
+      - 'ss-**'
+      - '.github/workflows/oasa-conformance-and-registry.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  oasa-conformance:
+    name: OASA Core v0.6 Conformance (16/16)
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout SovereignStack
+        uses: actions/checkout@v4
+
+      - name: Set up Python 3.11
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+          cache: 'pip'
+
+      - name: Install dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install pyyaml cryptography jsonschema pytest
+          if [ -f requirements.txt ]; then pip install -r requirements.txt; fi
+
+      - name: Run Normative Conformance Harness (core/0.1)
+        run: |
+          python tools/oasa_conformance.py --profile profiles/core/0.1.yaml
+
+      - name: Run Flagship v0.6 Demo (Smoke Test)
+        run: |
+          python demo/morpheus/run_v06_demo.py
+
+  verify-trust-registry:
+    name: Validate OASA Trust Registry
+    runs-on: ubuntu-latest
+    needs: oasa-conformance
+    steps:
+      - name: Checkout SovereignStack
+        uses: actions/checkout@v4
+
+      - name: Set up Python 3.11
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+
+      - name: Install PyYAML
+        run: pip install pyyaml
+
+      - name: Verify All Registered Providers
+        run: |
+          python - << 'EOF'
+          import subprocess
+          import sys
+          from pathlib import Path
+          import yaml
+
+          registry_file = Path("registry/providers.yaml")
+          if not registry_file.exists():
+              print("::error::registry/providers.yaml is missing!")
+              sys.exit(1)
+
+          data = yaml.safe_load(registry_file.read_text(encoding="utf-8"))
+          providers = data.get("providers", [])
+
+          if not providers:
+              print("::error::No providers defined in registry/providers.yaml")
+              sys.exit(1)
+
+          for provider in providers:
+              pid = provider.get("provider_id")
+              print(f"Verifying provider: {pid}...")
+              res = subprocess.run(
+                  ["python", "tools/verify_provider.py", "--provider", pid],
+                  capture_output=True,
+                  text=True
+              )
+              print(res.stdout)
+              if res.returncode != 0:
+                  print(f"::error::Verification failed for {pid}:\n{res.stderr}")
+                  sys.exit(res.returncode)
+
+          print(f"All {len(providers)} provider(s) verified successfully.")
+          EOF
