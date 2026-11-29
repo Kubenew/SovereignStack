@@ -1,87 +1,25 @@
-import argparse
-import datetime
-import json
-import sys
-from pathlib import Path
-from typing import Any, Dict
-
-try:
-    import yaml
-except ImportError:
-    yaml = None
+import base64
+from cryptography.exceptions import InvalidSignature
+from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PublicKey
+from sign_provider import canonical_provider_payload
 
 
-def load_registry(registry_path: Path) -> Dict[str, Any]:
-    if not registry_path.exists():
-        raise FileNotFoundError(f"Registry file not found: {registry_path}")
-    raw = registry_path.read_text(encoding="utf-8")
-    if yaml is not None:
-        return yaml.safe_load(raw)
-    raise RuntimeError("PyYAML is required: pip install pyyaml")
+def verify_ed25519_signature(data: Dict[str, Any], provider: Dict[str, Any]) -> tuple[bool, str]:
+    sig_field = provider.get("attestation", {}).get("registry_signature", "")
+    if not sig_field.startswith("ed25519:"):
+        return False, "Missing or malformed 'ed25519:' signature prefix."
 
+    pub_b64 = data.get("registry_metadata", {}).get("trust_root_public_key_b64")
+    if not pub_b64:
+        return False, "Missing 'trust_root_public_key_b64' in registry_metadata."
 
-def verify_provider(registry_path: Path, provider_id: str) -> Dict[str, Any]:
-    data = load_registry(registry_path)
-    providers = data.get("providers", [])
-    match = next((p for p in providers if p.get("provider_id") == provider_id), None)
-
-    if not match:
-        return {
-            "verified": False,
-            "provider_id": provider_id,
-            "reason": "Provider ID not found in OASA Trust Registry.",
-        }
-
-    attestation = match.get("attestation", {})
-    expires_str = attestation.get("expires_at")
-    today = datetime.date.today().isoformat()
-
-    if expires_str and expires_str < today:
-        return {
-            "verified": False,
-            "provider_id": provider_id,
-            "status": match.get("status"),
-            "reason": f"Attestation expired on {expires_str}.",
-        }
-
-    status = match.get("status", "UNKNOWN")
-    sig = attestation.get("registry_signature", "")
-
-    if status == "OASA-CERTIFIED" and (not sig or sig.startswith("unsigned")):
-        return {
-            "verified": False,
-            "provider_id": provider_id,
-            "status": status,
-            "reason": "OASA-CERTIFIED status requires a valid cryptographic root signature.",
-        }
-
-    return {
-        "verified": True,
-        "provider_id": provider_id,
-        "name": match.get("name"),
-        "jurisdiction": match.get("jurisdiction"),
-        "status": status,
-        "certification_level": match.get("certification_level"),
-        "profiles_passed": [p.get("profile") for p in match.get("profiles_passed", [])],
-        "supported_adapters": match.get("supported_adapters", []),
-        "expires_at": expires_str,
-    }
-
-
-def main() -> None:
-    parser = argparse.ArgumentParser(description="Verify an OASA Trust Registry provider.")
-    parser.add_argument("--provider", required=True, help="Provider ID from registry/providers.yaml")
-    parser.add_argument(
-        "--registry",
-        default="registry/providers.yaml",
-        help="Path to providers.yaml (default: registry/providers.yaml)",
-    )
-    args = parser.parse_args()
-
-    result = verify_provider(Path(args.registry), args.provider)
-    print(json.dumps(result, indent=2))
-    sys.exit(0 if result["verified"] else 1)
-
-
-if __name__ == "__main__":
-    main()
+    try:
+        pub_key = Ed25519PublicKey.from_public_bytes(base64.b64decode(pub_b64))
+        sig_bytes = base64.b64decode(sig_field.split(":", 1)[1])
+        canonical_bytes = canonical_provider_payload(provider)
+        pub_key.verify(sig_bytes, canonical_bytes)
+        return True, "Valid Ed25519 Trust Root signature."
+    except InvalidSignature:
+        return False, "Cryptographic signature verification FAILED (tampered entry or wrong key)."
+    except Exception as exc:
+        return False, f"Signature verification error: {exc}"
