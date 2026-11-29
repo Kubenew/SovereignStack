@@ -230,3 +230,11 @@ __marimo__/
 # SovereignStack — runtime test artifacts
 data_test/memory/
 reports/
+# SovereignStack — OASA Trust Root private keys & cryptographic secrets
+*.pem
+*.key
+.oasa_root_private*
+oasa_root_private*
+
+# Rust / Cargo build artifacts (keep Cargo.lock tracked if binary/app)
+/target/
