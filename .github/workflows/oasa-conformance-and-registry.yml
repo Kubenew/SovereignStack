@@ -10,6 +10,8 @@ on:
       - 'tools/**'
       - 'profiles/**'
       - 'integrations/**'
+      - 'demo/**'
+      - 'tests/**'
       - 'ss-**'
       - '.github/workflows/oasa-conformance-and-registry.yml'
   workflow_dispatch:
@@ -19,7 +21,7 @@ permissions:
 
 jobs:
   oasa-conformance:
-    name: OASA Core v0.6 Conformance (16/16)
+    name: OASA Core v0.6 Conformance & Smoke Tests
     runs-on: ubuntu-latest
     steps:
       - name: Checkout SovereignStack
@@ -34,16 +36,24 @@ jobs:
       - name: Install dependencies
         run: |
           python -m pip install --upgrade pip
-          pip install pyyaml cryptography jsonschema pytest
+          pip install pyyaml cryptography jsonschema pytest psutil
           if [ -f requirements.txt ]; then pip install -r requirements.txt; fi
 
-      - name: Run Normative Conformance Harness (core/0.1)
+      - name: Run Normative Conformance Harness (core/0.1 — 16/16)
         run: |
           python tools/oasa_conformance.py --profile profiles/core/0.1.yaml
 
-      - name: Run Flagship v0.6 Demo (Smoke Test)
+      - name: Run Flagship v0.6 Morpheus Demo (Smoke Test)
         run: |
           python demo/morpheus/run_v06_demo.py
+
+      - name: Run Neocloud Slurm GPU Cluster Demo (Smoke Test)
+        run: |
+          python demo/slurm/run_neocloud_demo.py
+
+      - name: Run OASA L2 & L3 Pytest Conformance Suite
+        run: |
+          pytest tests/conformance/ -v
 
   verify-trust-registry:
     name: Validate OASA Trust Registry
@@ -58,8 +68,8 @@ jobs:
         with:
           python-version: '3.11'
 
-      - name: Install PyYAML
-        run: pip install pyyaml
+      - name: Install dependencies
+        run: pip install pyyaml cryptography
 
       - name: Verify All Registered Providers
         run: |
